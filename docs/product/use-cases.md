@@ -1,278 +1,549 @@
 # Use Cases
 
-This document specifies the primary operational and transactional workflows driving the local monolithic MVP. 
+This document specifies the product's primary operational and transactional workflows from a user perspective.
 
-> ⚠️ **Project Scope Note:** This version explicitly captures **Phase 1 (Local Monolithic MVP)** requirements. All cloud components, automated background timers, and offline replication logic are deferred to the Phase 2 specification sprint.
+It complements the [Actors](https://github.com/Ruben-dlCG/vehicle-workshop-management-system/blob/main/docs/product/actors.md) document:
+- **Actors** defines who participates, what role they play, and where their authority begins and ends.
+- **Use Cases** define how those actors interact through concrete workshop workflows.
 
----
-
-## 📥 UC-01: Ingest Vehicle Reception and Initialize Ticket
-- **Primary Actor:** Service Advisor / Administrator.
-- **Preconditions:** A `vehicle` has arrived at the workshop with a valid `appointment`.
-- **Main Success Scenario (Flow):**
-    1. The Service Advisor queries active appointments using the vehicle's license plate.
-    2. The system displays matching appointment data parameters.
-    3. The Service Advisor enters the vehicle's initial condition assessment details into the form.
-    4. The Service Advisor clicks **Confirm Reception**.
-    5. The system generates permanent `client` and `vehicle` profile records.
-    6. The system generates a macro operational `ticket` container in an `OPEN` status.
-    7. The system appends corresponding rows to the `ticket_requested_categories` table in a `BACKLOG` status.
-- **Postconditions:** Active profiles are locked into production tables, and tasks are initialized on the floor backlog.
-
-### 🧠 Alternative Flows
-- **1a: Walk-In / Phone Registration**
-    - *Condition:* The vehicle arrives without a pre-existing web appointment.
-    - *Flow:* 
-        1. At Step 1, the Advisor opens a blank, manual intake form.
-        2. The Advisor enters the client identifier data manually.
-        3. The flow rejoins UC-01 at Step 3.
-
-- **4a: Aborted Reception / Form Reset**
-    - *Condition:* The client rejects the intake terms, or the advisor cancels the registration.
-    - *Flow:*
-        1. At Step 4, the Service Advisor clicks **Cancel Intake**.
-        2. The system purges the temporary form cache from memory without initializing records in the database.
-        3. The flow terminates with no postconditions met.
+> ⚠️ **Project Scope Note:** This version of the Use Cases exclusively captures **Phase 1 (MVP)** application requirements. It deliberately favors **coherent, implementable and sufficiently general workflows** over exhaustive domain formalization. Where the exact rule is not necessary to protect MVP coherence, the workflow remains intentionally open and may be refined at a later stage if needed.
+>
+> The Use Cases describe business/domain behavior. Implementation details belong in their relevant documentation (e.g., ADRs), unless they are themselves a meaningful domain rule.
 
 ---
 
-## ⚙️ UC-02: Claim Workshop Task and Acquire Lock
-- **Primary Actor:** Mechanic.
-- **Preconditions:** A task row in `ticket_requested_categories` holds a status of `BACKLOG`.
-- **Main Success Scenario (Flow):**
-    1. The Mechanic browses the global workshop backlog via the UI terminal.
-    2. The Mechanic selects an eligible category (e.g., *Engine Diagnostics*) and clicks **"Start Task"**.
-    3. The system validates that the category is unassigned and matches the mechanic's rank capability.
-    4. The system updates the task row: sets `assigned_mechanic_id` and `active_worker_id` to the current user, and sets `status = 'IN_PROGRESS'`.
-- **Postconditions:** The chosen workshop category is exclusively locked by the executing technician, preventing other mechanics from logging lines against it.
+## 📥 UC-01 — Receive Vehicle and Initialize Ticket
 
-### 🧠 Alternative Flows
-- **3a: Capabilities Gate Violation**
-    - *Condition:* The Mechanic attempts to bypass UI restrictions or claim a task that exceeds their rank capability.
-    - *Flow:*
-        1. At Step 3, the validation engine detects that the task's `difficulty` tier is higher than the technician's allowed rank.
-        2. The system blocks the status modification, logging a `FAILED_VALIDATION` event to the audit table.
-        3. The UI flashes a red warning banner: *"Access Denied: Rank capability insufficient for this technical category."*
-        4. The task remains in the general backlog.
+### Goal
 
----
+Register a vehicle reception, establish the Client and Vehicle context, and initialize the Ticket representing the workshop visit.
 
-## 🔄 UC-03: Execute Manual Concurrency Task Takeover
-- **Primary Actor:** Administrator / Chief Mechanic or Incoming Mechanic.
-- **Preconditions:** A category task inside `ticket_requested_categories` is currently locked (`status = 'IN_PROGRESS'`) by an absent operator, and the system environment is running under its default configuration (`isPeerTakeoverAllowed = false`).
-- **Main Success Scenario (Flow):**
-    1. The Incoming Mechanic identifies the need to work on a locked task board item and requests managerial intervention.
-    2. An Administrator or Chief Mechanic logs into the workshop terminal and accesses the specific active task control panel view.
-    3. The Administrator or Chief Mechanic clicks the **"Force Takeover Override"** button (visible exclusively to administrative or chief management roles under the default configuration).
-    4. The system executes an atomic database cutoff transaction:
-        - Finds the open `labor_line` row belonging to the absent mechanic and stamps its `completed_at` column with `CURRENT_TIMESTAMP`.
-        - Updates the `ticket_requested_categories.active_worker_id` value with the Incoming Mechanic's UUID, granting them the fresh active write-lock.
-        - Records a high-priority `SUPERVISOR_OVERRIDE_SIGN_OFF` event inside the `system_event_log` table to guarantee unalterable forensic traceability.
-    5. The workshop dashboard interface refreshes, confirming visually that the active editing lock has been successfully transferred to the Incoming Mechanic.
-- **Postconditions:** The historical labor timeline of the original mechanic is safely sealed in the database, and the new operator acquires exclusive write-access under high-tier authorization.
+### Actors
 
-### 🧠 Alternative Flows
-- **1a: Peer-to-Peer Autonomy (Relaxed Mode Toggle)**
-    - *Condition:* The workshop environment has been explicitly configured in a relaxed modality (`isPeerTakeoverAllowed = true`), specifically designed for smaller garage operations.
-    - *Flow:*
-        1. At Step 1, the system detects that the peer autonomy configuration flag is active.
-        2. The frontend engine renders and enables the **Force Takeover** button directly on the screen of the Incoming Mechanic, allowing them to acquire the write-lock regardless of the macro task difficulty.
-        3. The Incoming Mechanic clicks the takeover button autonomously without requiring a manager's presence or credentials.
-        4. The system executes the atomic database cutoff transaction described in Step 4 of the main flow, sealing the previous worker's line and updating `active_worker_id` to the Incoming Mechanic. It registers the audit footprint as a standard `TASK_TAKEOVER` event.
-        5. The workflow jumps directly to Step 5, granting write access to the mechanic immediately.
+- **Authorized User / Service Advisor** — performs the reception and initializes the Ticket.
 
----
+### Preconditions
 
-## 🧑‍🔧 UC-04a: Log Billable Labor Service Lines and Verify Ranks
-- **Primary Actor:** Active Mechanic.
-- **Preconditions:** The category in `ticket_requested_categories` has its `active_worker_id` matching the current logging Mechanic. The selected `item` is a `labor` activity. The `labor` difficulty tier is less than or equal to the logging mechanic's certified rank capability
-- **Main Success Scenario (Flow):**
-    1. The Mechanic opens the sidebar execution component on their terminal view, filtered automatically by the active task category.
-    2. The Mechanic types an alphanumeric code (SKU) or a standard text string to find and select a catalog labor activity.
-    3. The Mechanic populates the form specifying an optional commentary note, and clicks **"Append Labor Line"**.
-    4. The system appends a new row to the `labor_line` table with `line_status = 'PENDING'`.
-    5. The frontend dashboard refreshes the active task scope view to render the newly created labor row on the grid.
-- **Postconditions:** The Mechanic's labor metrics are bound to the active task ledger, and the generated row is initialized to track active floor execution times.
+- A vehicle has arrived at the workshop.
+- An appointment may or may not exist.
 
-## 📦 UC-04b: Log Billable Material Lines and Deduct Inventory
-- **Primary Actor:** Active Mechanic.
-- **Preconditions:** The category in `ticket_requested_categories` has its `active_worker_id` matching the current logging Mechanic. The Mechanic is working inside a prepopulated `labor_line`. The selected `item` is a physical `part`.
-- **Main Success Scenario (Flow):**
-    1. The Mechanic opens the sidebar inventory component, filtered automatically by the active task category.
-    2. The Mechanic enters an alphanumeric code (SKU) or a standard text string to find and select a physical catalog part.
-    3. The Mechanic specifies the `requested_quantity`, inputs an optional note, and clicks **"Append Material Line"**.
-    4. The system verifies that the warehouse `current_stock` is greater than or equal to the `requested_quantity`.
-    5. The system appends a new row to the `material_line` table.
-    6. The system deducts the material count directly from the warehouse inventory (`current_stock = current_stock - requested_quantity`).
-    7. The frontend dashboard refreshes the active task scope view to render the newly created material row on the grid.
-- **Postconditions:** Physical inventory balances are atomically decremented, and the operational material row is secured inside the active labor scope ledger.
+### Main Success Scenario
 
-### 🧠 Alternative Flows (UC-04b)
-- **4a: Warehouse Inventory Stockout**
-    - *Condition:* The requested material quantity of a physical `part` exceeds the available `current_stock` value.
-    - *Flow:*
-        1. At Step 4, the database engine blocks the transaction.
-        2. The system logs a `FAILED_VALIDATION` security event to the audit ledger.
-        3. The UI interrupts the flow and renders a warning toast: *"Transaction Denied: Insufficient stock available in warehouse."*
-        4. The task dashboard drops the input parameters, leaving inventory untouched, and returns the mechanic to Step 3.
+1. The Service Advisor identifies the Client and Vehicle.
+2. The system retrieves existing Client/Vehicle information when available.
+3. The Service Advisor records the initial reception information.
+4. The Service Advisor confirms reception.
+5. The system creates or activates the relevant Client and Vehicle records.
+6. The system creates the Ticket in its initial operational state.
+7. The requested work is represented as the initial Ticket scope and corresponding Task(s).
+
+### Alternative Flows
+
+**1a — Walk-in / No Appointment**
+
+The Service Advisor creates the reception information manually and continues the normal flow.
+
+**2a — Existing Client / Vehicle**
+
+Existing records are reused and updated only where permitted.
+
+**3a — Reception Cancelled**
+
+Temporary reception data is discarded and no operational Ticket is initialized.
+
+### Postconditions
+
+- A Ticket exists for the workshop visit.
+- The Client and Vehicle context is available.
+- Initial authorized work is represented in the Ticket.
 
 ---
 
-## ➕ UC-05a: Process Mid-Repair Customer Scope Expansion (Add-On Request)
-- **Primary Actor:** Service Advisor / Administrator.
-- **Preconditions:** The macro `ticket` sits in an active `OPEN` status, and the Client contacts the front office mid-repair to request a brand-new, unrelated service operation to be performed on the vehicle.
-- **Main Success Scenario (Flow):**
-    1. The Administrator opens the active ticket scope management interface panel.
-    2. The Administrator clicks the **"Add New Category Scope"** button.
-    3. The Administrator selects the newly requested target technical category from the master catalog directory form.
-    4. The Administrator inputs the new client's instructions into the `category_advisor_notes` form field and clicks **"Confirm Scope Expansion"**.
-    5. The system executes a standalone database transaction:
-        - Inserts a brand-new, distinct row into the `ticket_requested_categories` table linked directly to the parent operational `ticket`.
-        - Persists the text string inside the `category_advisor_notes` column of that specific new record.
-        - Automatically initializes the new task status to `BACKLOG` and sets `active_worker_id = NULL`.
-    6. The system appends a `TICKET_EXPANDED` event row to the `system_event_log` table.
-    7. The centralized workshop board updates dynamically, rendering the new task card on the general floor backlog.
-- **Postconditions:** A clean, unassigned task card is broadcasted directly to the shop floor without disturbing, canceling, or altering any of the ongoing, active repairs on the vehicle.
+## 🔧 UC-02 — Claim and Work on Task
 
-## 🤝 UC-05b: Process Mid-Repair Scope Alteration (Partial Fix and Task Reset)
-- **Primary Actor:** Service Advisor / Administrator.
-- **Preconditions:** An active category task requires a structural shift in scope due to newly discovered damage, and the client rejects the current budget but authorizes an updated repair plan.
-- **Main Success Scenario (Flow):**
-    1. The Administrator opens the active ticket scope management interface.
-    2. The Administrator selects the affected active task category and clicks **"Execute Scope Cutoff"**.
-    3. The system seals all open `labor_line` rows accumulated inside that specific category and stamps them with a `completed_at` timestamp.
-    4. The system transitions the status of that specific task category row to `CANCELLED`.
-    5. The system clears all active `active_worker_id` lock columns to release the mechanics.
-    6. The Administrator opens the task expansion form and selects the target domain (which can be a fresh instance of the same technical category or an entirely new category block).
-    7. The Administrator inputs the newly negotiated client instructions into the `category_advisor_notes` form field and clicks **"Append New Task"**.
-    8. The system executes a database transaction:
-        - Inserts a brand-new, distinct row into the `ticket_requested_categories` table.
-        - Persists the text string inside the `category_advisor_notes` column of that specific new record.
-        - Pushes the task directly to the general floor backlog in a `BACKLOG` state.
-- **Postconditions:** Accumulated operational costs are locked safely for future billing, the original task row is permanently closed to preserve history, and a clean task row is initialized on the floor backlog.
+### Goal
 
-## 🛑 UC-05c: Process Full Client Reversal (Halt Work and Partial Compilation)
-- **Primary Actor:** Service Advisor / Administrator.
-- **Preconditions:** Hidden vehicle damage results in a full budget rejection by the client, who demands an immediate cessation of all workshop activities and vehicle return.
-- **Main Success Scenario (Flow):**
-    1. The Administrator opens the active ticket scope management interface.
-    2. The Administrator clicks the high-priority **"Halt All Work"** button.
-    3. The system seals all open `labor_line` rows accumulated inside all active categories and stamps them with a `completed_at` timestamp.
-    4. The system transitions the status of all unperformed or active task category rows to `CANCELLED`.
-    5. The system clears all active `active_worker_id` lock columns to release the mechanics.
-    6. The system automatically promotes the macro parent `ticket.status` directly to `READY_FOR_BILLING`.
-- **Postconditions:** All shop floor execution blocks are instantly frozen, unperformed tasks are safely purged, and the parent ticket is immediately cleared for partial invoice compilation (UC-07).
+Allow a Mechanic to claim an available Task and perform authorized Labor Lines while respecting technical capability and Task concurrency rules.
 
----
+### Actors
 
-## 🛡️ UC-06: Perform Quality Control Review and Sign Off
-- **Primary Actor:** Peer Reviewer (Mid Mechanic, Senior Mechanic, or Chief).
-- **Preconditions:** A task category in `ticket_requested_categories` has its status set to `QA_PENDING`. The Reviewer holds an eligible rank relative to the category's `scope_difficulty` tier.
-- **Main Success Scenario (Flow):**
-    1. The Reviewer opens the QA evaluation panel for the completed task category on their terminal screen.
-    2. The system executes the **Multi-Author Validation Engine**, checking user profiles against active concurrency isolation modes (Strict vs. Relaxed configuration toggle).
-    3. The Reviewer visually and technically inspects the vehicle's craftsmanship on the shop floor, cross-referencing it with the logged `labor_line` operations and their nested `material_line` rows.
-    4. The Reviewer verifies that all technical work is flawless, confirms the material parts, and clicks **"Approve Task Scope"**.
-    5. The system executes an atomic confirmation transaction:
-        - Updates all child rows in `labor_line` linked to that category to `line_status = 'APPROVED'`, stamps `id_reviewer = :reviewerId`, and sets `reviewed_at = CURRENT_TIMESTAMP`.
-        - Transitions the parent task row in `ticket_requested_categories` to `status = 'COMPLETED'` and clears the `active_worker_id` write access lock.
-    6. The central workshop board updates dynamically, clearing the vehicle task card from the active floor queue.
-- **Postconditions:** Technical labor operations and their structural material parts are permanently verified, signed by an authorized validator, and pushed to the administrative ledger for front-office reconciliation.
+- **Mechanic**
 
-### 🧠 Alternative Flows
-- **3a: Material Allocation Correction (Parts Overcharge)**
-    - *Condition:* The Reviewer verifies the physical labor is perfect, but identifies an uninstalled, erroneous, or extra physical part row inside a material line box.
-    - *Flow:*
-        1. At step 3, the Reviewer clicks the discrepancy toggle switch directly next to the faulty row in the `material_line` grid canvas.
-        2. The system updates that specific record to `is_billable = false` and appends an automated log footprint.
-        3. The user interface updates dynamically, highlighting the corrected part row in gray.
-        4. The workflow returns straight back to Step 4 to proceed with the approval loop.
+### Preconditions
 
-- **3b: Line-Level Technical Quality Rejection (BOM Operational Rollback)**
-    - *Condition:* The Reviewer identifies an active structural defect, safety failure, or poor craftsmanship on a labor operation.
-    - *Flow:*
-        1. At step 3, the Reviewer flags the specific faulty `labor_line` row as rejected, inputs a mandatory technical rationale explanation into the form, and clicks **"Submit Technical Rejection"**.
-        2. The system executes an atomic rollback transaction:
-            - Updates the targeted row in `labor_line` to `line_status = 'REJECTED'`, stamps `id_reviewer = :reviewerId`, and sets `is_billable = false`.
-            - Automatically cascades `is_billable = false` down to all child `material_line` records nested under that specific labor service parent.
-            - Inserts a brand-new row into the `labor_line` table, setting `id_item` to point to a template row inside the `review_rejection_note` catalog, copying the reviewer's technical rationale string into the `mechanic_notes` column, and initializing it with `is_billable = false`.
-            - Resets the parent task row in `ticket_requested_categories` to `status = 'IN_PROGRESS_REJECTED'` and clears `active_worker_id`.
-        3. The system inserts a priority `TASK_QA_REJECTED` row into the `system_event_log` table.
-        4. The task card updates instantly on the global floor workspace, reappearing on the backlog for targeted mechanic rectification.
+- A Task exists within a Ticket.
+- The Task is available for work.
+- The Mechanic is eligible to perform the applicable Labor Lines.
+
+### Main Success Scenario
+
+1. The Mechanic selects an available Task.
+2. The system validates that the Task can be claimed by the Mechanic.
+3. The Mechanic becomes the active worker for the Task.
+4. The Mechanic performs applicable Labor Lines, while adding internal Material Lines as needed.
+5. The Mechanic records relevant technical evidence, notes and Unexpected Findings as needed.
+6. The Mechanic completes or releases their current work.
+
+### Alternative Flows
+
+**2a — Mechanic Is Not Eligible for a Labor Line**
+
+The system prevents the Mechanic from locking the Task for work because the difficulty assigned to the current available Labor Line(s) exceeds the Mechanic's technical tier.
+
+**2b — Task Requires a Higher Tier Later**
+
+A Task may legitimately begin with lower-tier Labor Lines and later require higher-tier work.
+
+This does **not** mean that the Task itself has undergone a Difficulty Upgrade.
+
+**2c — Task Takeover**
+
+Another eligible Mechanic may take over the active Task, temporarily gaining exclusive writing permission, according to the workshop's takeover rules.
+
+The previous work remains preserved and read-only.
+
+### Postconditions
+
+- Performed Labor Lines are recorded against the Task.
+- Work remains traceable to its Mechanic.
+- Task state reflects the current lifecycle position.
+
+### Domain Rules
+
+- A **Task** represents a coherent unit of workshop work.
+- A **Labor Line** represents a concrete labor operation performed within a Task.
+- A Task may contain multiple Labor Lines.
+- Technical tier applies to **the work being performed**, not necessarily to the Task as a whole.
+- A Task therefore does not need to have one fixed technical tier from beginning to end.
+
+### Task Concurrency
+
+A Task has **one active worker at a time**.
+
+Other Mechanics may:
+
+- Inspect the Task and its previous work.
+- See relevant information and context.
+- Take over the Task when appropriate.
+- Continue by adding their own Labor Lines if they are eligible.
+
+Previous Mechanics' Labor Lines remain read-only to other Mechanics.
 
 ---
 
-## 🧾 UC-07: Compile, Review, and Settle Financial Client Invoice
-- **Primary Actor:** Administrator (or Service Advisor / Chief Mechanic).
-- **Preconditions:** All categories associated with the macro `ticket` hold a status of `COMPLETED` or `CANCELLED`, and the parent `ticket` sits in a `READY_FOR_BILLING` status.
-- **Main Success Scenario (Flow):**
-    1. The Administrator pulls up the active billing terminal and clicks **"Initialize Invoice Draft"**.
-    2. The system executes a domain filter stream that gathers all child `labor_line` rows, calculates an initial dynamic gross total, and generates an `invoice` record holding a status of `DRAFT_REVIEW`.
-    3. The system renders the **"Invoice Line Gate Check"**, displaying an interactive grid of every logged labor in the context of their parent task, and the spare parts nested inside their linked labor rows, all side-by-side with their execution author, timestamp duration (where applicable), and an active toggle switch button.
-    4. The Administrator reviews the line metadata parameters to ensure operational fairness and accuracy.
-    5. The Administrator clicks **"Lock and Finalize Ledger"**.
-    6. The system permanently locks all associated `labor_line` and `material_line` rows from further mutation, filters out any rows where `is_billable = false`, seals the official binding financial totals (`total_base`, `total_tax`, `total_amount`), and promotes the invoice status to `PENDING_PAYMENT`.
-    7. The Administrator processes the successful full client payment transaction.
-    8. The system updates the `invoice` state to `PAID`.
-    9. The system atomically sets `invoice.completed_at` and `ticket.completed_at` to `CURRENT_TIMESTAMP`, and permanently promotes `ticket.status = 'CLOSED'`.
-- **Postconditions:** Internal data lines are validated via forced human review, financial numbers are permanently frozen before payment capture, and the vehicle visit completes its absolute 1-1 lifecycle pipeline (`ticket` → `invoice`).
+## 🔍 UC-03 — Perform Task Diagnosis
 
-### 🧠 Alternative Flows
-- **4a: Flag Non-Billable Line Discrepancies**
-    1. At Step 4, the Administrator identifies an erroneous, excessive, or unfair labor/part line item (e.g., a duplicated oil filter).
-    2. The Administrator clicks the toggle switch button next to the faulty row.
-    3. The system updates that specific row in the corresponding `material_line` or `labor_line` table, setting `is_billable = false`.
-    4. The system recalculates the dynamic draft gross total on the fly and refreshes the canvas screen.
-    5. The workflow returns straight back to Step 4 for final ledger locking.
+### Goal
 
-- **6a: Invoicing Lockdown Due to Zero-Amount Totals**
-    1. At Step 6, the domain filter stream yields a gross financial total of zero because all underlying child execution lines were set to non-billable.
-    2. The system strictly blocks the ledger from finalization and prevents status promotion to `PENDING_PAYMENT`.
-    3. The terminal displays a restriction warning: *"Invoicing Halted: Cannot compile a client invoice with zero billable elements. Perform manual budget reconciliation."*
-    4. The `invoice` remains locked in a draft review state, forcing manual intervention back at step 4.
+Perform a concrete diagnostic Task, record diagnostic work and the final technical conclusion, and obtain required technical validation.
 
-- **7a: Customer Dispute Settlement**
-    1. At Step 7, the customer expresses commercial friction or disputes a valid line charge during checkout but demands immediate vehicle release.
-    2. The Administrator opens the dispute parameter text form block on the screen.
-    3. The Administrator inputs the customer's raw feedback into the `disputed_notes` schema field.
-    4. The system transitions the invoice status to `PAID_DISPUTED`.
-    5. The workflow rejoins back at Step 9, closing the ticket while preserving financial tracking data for subsequent management review.
+> 🗈 Diagnosis is formal technical work intended to establish a technical conclusion. It may contain multiple labor lines and may require different technical tiers.
+
+### Actors
+
+- **Mechanic** — performs diagnostic work and formulates the diagnosis.
+- **Co-signer** — validates or disputes the diagnosis when required.
+- **Resolver** — processes a disputed diagnosis.
+
+### Preconditions
+
+- A Ticket exists.
+- A concrete `DIAGNOSIS` Task exists within the Ticket.
+- The Task is available for diagnostic work.
+- The Mechanic is eligible for the applicable Labor Lines according to difficulty and technical tier.
+
+### Main Success Scenario
+
+1. The Mechanic begins work on the Diagnosis Task.
+2. The system records or resumes diagnostic work.
+3. The Mechanic performs diagnostic Labor Lines and records observations, evidence, reasoning and, when applicable, Unexpected Findings.
+4. The Mechanic determines that sufficient evidence exists to formulate a reliable diagnosis.
+5. The Mechanic records the diagnostic conclusion.
+6. The Diagnosis Task is completed.
+
+### Alternative Flows
+
+**4a — Insufficient Evidence / Diagnostic Uncertainty**
+
+1. The Mechanic records the evidence and inability to conclude.
+2. The situation is treated as either:
+   - **Amplification** — more evidence/work is needed, but the required technical capability has not increased.
+   - **Difficulty Upgrade** — higher technical capability is required.
+3. If the Mechanic cannot reliably distinguish the two, the Authorized User acts as the decision gate.
+
+> 🗈 Amplification makes the Task available for another suitable Mechanic, while Difficulty Upgrade follows UC-03a.
+
+**6a — Co-sign Approved**
+
+1. The system determines that diagnostic Co-sign is required to complete the Task.
+2. The Co-signer reviews the gathered evidence, notes and submitted conclusion.
+3. The Co-signer may perform limited verification.
+4. The Co-signer validates the Diagnosis.
+
+> 🗈 Substantial additional diagnostic work remains part of the Diagnosis workflow rather than becoming ordinary Co-sign work.
+
+**6b — Co-sign Disputed**
+
+1. The system determines that Co-sign is required.
+2. The Co-signer either disagrees with the proposed diagnostic conclusion or considers that there is a lack of supportive evidence.
+3. the Co-signer records the dispute and reasoning.
+4. The Diagnosis enters Dispute Resolution.
+
+## Resolver Outcomes
+
+The Resolver reviews the original Diagnosis, Co-sign result and evidence.
+
+The Resolver may:
+
+  - Uphold the original Diagnosis.
+  - Require further diagnostic work, resulting in Amplification.
+  - Request a Difficulty Upgrade.
+
+## Postconditions
+
+- Diagnostic work and evidence are preserved.
+- A validated diagnostic conclusion exists when the Diagnosis completes.
+- Any subsequent Repair or additional work follows its appropriate workflow.
+
+### Task Continuity
+
+Before the diagnostic conclusion is recorded, the Task may be paused and later resumed by another eligible Mechanic.
+
+Previous diagnostic Labor Lines remain read-only context. New work is recorded separately.
 
 ---
 
-## 📝 UC-08: Amend Administrative Ticket Notes
-- **Primary Actor:** Service Advisor / Administrator.
-- **Preconditions:** A macro `ticket` exists in an active operational state (`OPEN`).
-- **Main Success Scenario (Flow):**
-    1. The Service Advisor opens the active ticket management panel on their administrative terminal interface.
-    2. The Service Advisor edits or appends text strings within the general `advisor_notes` form field and clicks **"Save Notes"**.
-    3. The system executes an update query targeting the `ticket` record, overwriting the `advisor_notes` column in the database.
-    4. The system automatically inserts a high-priority row into the `system_event_log` table (`event_type = 'TICKET_AMENDED'`), serializing the old text string and the newly inputted text string into a dynamic JSON delta blob secured inside the `historical_snapshot` JSONB column.
-    5. The system executes a background event broadcast that compares timestamps, implicitly triggering unread activity flags for all active technicians currently assigned to tasks under that parent ticket context.
-- **Postconditions:** General administrative logs are updated, an unalterable delta history log is saved to the audit ledger, and real-time activity signals are armed to notify the workshop floor via the visual Halo pipeline (UC-09).
+## ⬆️ UC-04 — Request Diagnostic Difficulty Upgrade
+
+### Goal
+
+Change the technical capability available to formulate a Diagnosis when the current capability is insufficient.
+
+> 🗈 A Difficulty Upgrade concerns the **capability required to reach a technical conclusion**. It is distinct from a Task simply containing Labor Lines of different difficulty.
+
+### Actors
+
+- **Mechanic / Resolver** — requests the change.
+- **Authorized User** — authorizes the applicable technical tier.
+
+### Preconditions
+
+- The current technical capability is considered insufficient to formulate a reliable Diagnosis.
+
+### Main Success Scenario
+
+1. A Difficulty Upgrade request is recorded.
+2. The Authorized User evaluates the request.
+3. The Authorized User approves the applicable higher technical capability.
+4. The system records the change.
+5. Diagnostic work continues under the new capability.
+
+> 🗈 Multiple approved changes may occur during the Task lifecycle.
+
+### Alternative Flows
+
+**3a — Request Rejected**
+
+The request is rejected. The current capability remains unchanged and Diagnosis may continue under it.
+
+### Postconditions
+- The Diagnosis Task remains active.
+- Each approved change remains historically traceable.
 
 ---
 
-## 📡 UC-09: Synchronize Task Board and Clear Activity Signals
-- **Primary Actor:** Mechanic.
-- **Preconditions:** The Mechanic is viewing their active personal workbench dashboard or an individual task execution screen where the task status holds a value of `IN_PROGRESS` or `IN_PROGRESS_REJECTED`.
-- **Main Success Scenario (Flow):**
-    1. The Mechanic opens or manually refreshes their active task workspace view context.
-    2. The system queries the `system_event_log` table to retrieve the latest update timestamp (`TICKET_AMENDED` or scope alteration log) associated with that specific parent ticket.
-    3. The system compares the latest log timestamp parameters against the task row's recorded `worker_last_seen_at` timestamp and detects that front-office modifications have occurred in the past.
-    4. The Thymeleaf frontend template engine evaluates the timeline mismatch and injects an alerting CSS utility class:
-        - **On the Dashboard Grid:** Renders a localized, pulsing **glowing Halo Effect** outline around the specific task card box.
-        - **On the Individual Task Screen:** Renders a subtle, blinking high-visibility warning notification badge at the top header area of the workspace console.
-    5. The Mechanic clicks the pulsing card or interacts with the header alert badge to expand the updated "Activity Feed" panel and review the new administrative data text.
-    6. The system executes a background database transaction:
-        - Updates the target row and sets `ticket_requested_categories.worker_last_seen_at = CURRENT_TIMESTAMP`.
-    7. The frontend interface dynamically strips away the alerting CSS class utility, smoothly turning the pulsing visual indicators off.
-- **Postconditions:** The Mechanic is visually synchronized with the latest front-office administrative context without interrupting ongoing floor operations, and the task's tracking ledger threshold is updated to clear active signals.
+## ⁉️ UC-05 — Record and Manage Unexpected Findings
 
-### 🧠 Alternative Flows
-- **3a: Workspace Already Synchronized (Clean Default Render)**
-    - *Condition:* The system detects that the latest front-office log timestamp completely aligns with or falls behind the task's recorded `worker_last_seen_at` value.
-    - *Flow:*
-        1. At step 3, the system skips the injection of alerting CSS utility classes entirely.
-        2. The frontend terminal view renders its default, clean user interface state with zero pulsing indicators or warning banners.
-        3. The Mechanic proceeds directly with standard technical logging operations (UC-04a/b), terminating the workflow with no database mutations performed.
+### Goal
+
+Record unexpected conditions discovered during workshop work, determine whether they require explicit reporting, and allow them to follow an independent lifecycle.
+
+> 🗈 Unexpected Findings are first-class technical observations, not belonging to the current agreed Ticket Scope.
+
+### Actors
+
+- **Mechanic** — discovers and records Unexpected Findings.
+- **Assessor** — evaluates explicitly reported Unexpected Findings.
+- **Investigator** — performs Investigation when required.
+- **QA / Co-signer** — may identify or review Unexpected Findings within their respective processes.
+
+### Preconditions
+
+- An unexpected condition is discovered during workshop work.
+
+### Main Success Scenario
+
+1. The Mechanic records the Unexpected Finding in the current Task context.
+2. The system makes the Unexpected Finding visible in the relevant Task and Ticket context.
+3. The Mechanic determines whether continuing the current work is appropriate.
+4. If the Unexpected Finding is non-disruptive, the Task continues and the finding remains recorded.
+
+### Alternative Flows
+
+**3a — Disruptive / Uncertain Unexpected Finding**
+
+1. The Mechanic considers whether continuing may:
+   - Make later Investigation or Diagnosis more difficult.
+   - Cause avoidable additional work.
+   - Invalidate or affect the authorized original work.
+2. The Unexpected Finding is explicitly reported.
+3. The Task is interrupted.
+4. The Unexpected Finding enters Assessment.
+
+> 🗈 Investigation is internal validation work derived from an Unexpected Finding. It seeks to establish implications, impact, causes, consequences and relationship to authorized work. Investigation is not to be seen as formal Diagnosis.
+
+### Assessment Outcomes
+
+The Assessor reviews the evidence and performs a limited technical assessment.
+
+> 🗈 Assessment evaluates whether an explicitly reported Unexpected Finding is supported and what its immediate implications are. It is a limited validation process, not an unlimited escalation chain, nor a Diagnosis.
+
+The Assessor may determine:
+
+- **a. Unexpected Finding upheld and further action required** → the assessment result determines the next workflow.
+- **b. Unexpected Finding exists but interruption is not justified** → the Task resumes and the finding follows its independent lifecycle.
+- **c. Unexpected Finding is a false positive or already covered by the current Ticket scope** → the finding is rejected and the Task resumes.
+- **d. Unexpected Finding exists but its implications cannot be established** → Investigation is triggered.
+
+> 🗈 If a relevant Unexpected Finding is discovered during QA or Co-sign, it is reported through this same finding mechanism.
+
+### Postconditions
+
+- The Unexpected Finding remains permanently recorded.
+- The Unexpected Finding remains traceable to its originating Task and Ticket.
+- Its lifecycle may continue independently of the originating Task.
+
+---
+
+## 🤝 UC-06 — Alter Ticket Scope
+
+### Goal
+
+Handle situations where the authorized Ticket scope must change, obtain the Client's decision, and materialize approved additional work as new Task(s).
+
+> 🗈 Scope Alteration changes **Ticket scope**, not the scope of an existing Task.**
+
+### Actors
+
+- **Authorized User / Service Advisor** — manages Scope Alteration when operational authority is required.
+- **Client** — approves or rejects proposed changes and may proactively request additional work.
+- **Mechanic / Assessor / Investigator / other technical actors** — provide the technical conclusion establishing the need for change.
+
+### Preconditions
+
+- A technical conclusion or Client request establishes that Ticket scope must change.
+
+### Main Success Scenario
+
+1. The system records the proposed Scope Alteration against the Ticket.
+2. The Client receives the information required to decide.
+3. The Client approves the proposed additional work.
+4. The system records the approved scope change.
+5. The system creates one or more Tasks representing the newly authorized work.
+6. The new Task enters the normal Task workflow.
+
+> 🗈 Existing Tasks retain their original scope and lifecycle.
+
+### Alternative Flows
+
+**1a — Client Proactively Requests Additional Work**
+
+The Client requests additional work during the Ticket lifecycle. The Authorized User receives the request and may approve it, creating new Tasks for the updated scope where applicable.
+
+**3a — Client Rejects**
+
+The rejection is recorded. No executable Task is created for the rejected work and the existing Ticket scope remains unchanged.
+
+**3b — Client Partially Approves**
+
+Only approved work becomes executable Tasks.
+
+**3c — Existing Task Scope Must Be Replaced**
+
+When a Client rejects the current plan but authorizes a different repair plan, the original Task is closed according to its lifecycle and a new Task represents the newly authorized work.
+
+The historical work already performed remains preserved.
+
+**3d — Full Client Reversal**
+
+When the Client requests that all remaining work stop, executable unfinished Tasks are stopped according to the applicable lifecycle and completed work remains available for billing/review.
+
+### Postconditions
+
+- Ticket scope reflects the Client's decision.
+- Approved additional work is represented by executable Tasks.
+- Historical work is preserved.
+
+---
+
+## 🛡️ UC-07 — Perform Quality Control Review
+
+### Goal
+
+Review completed workshop work, verify its technical quality and recorded labor/material usage, and either approve the work or reject specific defective operations.
+
+### Actors
+
+- **QA** — performs the quality review.
+
+### Preconditions
+
+- A Task has reached the QA stage.
+- The QA actor is eligible to review the work.
+
+### Main Success Scenario
+
+1. The QA reviews the completed work.
+2. The QA compares the physical result with the recorded Labor Lines and associated Material Lines.
+3. The QA verifies the work and material usage.
+4. The QA approves the Task.
+5. The Task becomes completed and available for the appropriate administrative/billing workflow.
+
+> 🗈 Rejection of one Labor Line does not automatically invalidate unrelated sibling Labor Lines.
+
+### Alternative Flows
+
+**2a — Material Allocation Correction**
+
+The QA identifies an incorrect, excessive or otherwise non-billable Material Line.
+
+1. The QA marks the affected Material Line as non-billable.
+2. The correction and reasoning are recorded.
+3. The QA continues the review.
+
+**2b — Labor Line Technical Rejection**
+
+The QA identifies defective or unacceptable work.
+
+1. The QA rejects the specific Labor Line.
+2. The QA records the technical reason.
+3. The rejected work is marked non-billable as applicable.
+4. Related Material Lines may be made non-billable when they belong exclusively to the rejected operation.
+5. The Task returns to the appropriate repair/rework workflow.
+6. The original rejected work remains historically traceable.
+
+### Postconditions
+
+- Approved work is QA-validated.
+- Rejected work is explicitly identified and traceable.
+- Billability reflects QA corrections.
+
+### Domain Rules
+
+- QA rejection is **line-level**, not automatically a rejection of unrelated sibling Labor Lines.
+- The QA validates performed work; it does not replace Diagnosis, Investigation or Client authorization.
+- QA findings remain traceable to the reviewed work.
+
+---
+
+## 🧾 UC-08 — Compile and Settle Client Invoice
+
+### Goal
+
+Review completed Ticket work, compile the billable financial record, obtain payment, and close the Ticket.
+
+### Actors
+
+- **Authorized User / Service Advisor / Administrator**
+
+### Preconditions
+
+- Ticket work has reached the billing stage.
+- Completed and cancelled work has been reconciled sufficiently for invoicing.
+
+### Main Success Scenario
+
+1. The Authorized User initializes an Invoice draft.
+2. The system gathers the relevant Labor Lines and Material Lines through their Task relationships.
+3. The system distinctively displays non-billable lines.
+4. The Authorized User reviews the draft and its supporting line-level information.
+5. The Authorized User finalizes the financial ledger.
+6. The system explicitly excludes all non-billable lines to generate the final Invoice.
+7. The Invoice becomes payable.
+8. The Client completes payment.
+9. The Invoice is marked paid.
+10. The Ticket is closed.
+
+### Alternative Flows
+
+**4a — Line-Level Billing Correction**
+
+The Authorized User identifies an erroneous or inappropriate billable/non-billable line and changes it before finalization.
+
+**6a — No Billable Amount Remains**
+
+If no billable amount remains, the system does not create an ordinary payable Invoice and the case follows the workshop's administrative reconciliation process.
+
+**8a — Client Disputes a Charge**
+
+The dispute is recorded and the Invoice follows the applicable financial dispute process without altering the historical technical record.
+
+### Domain Rules
+
+- QA may affect line billability.
+- Invoice compilation traverses the Ticket → Task → Labor Line → Material Line relationships.
+- Final financial totals are frozen before payment.
+- Non-billable work remains historically recorded even when excluded from the final Client charge.
+
+---
+
+## 📝 UC-09 — Amend Administrative Ticket Information
+
+### Goal
+
+Allow authorized administrative actors to update relevant Ticket-level information while preserving its history and making the change visible to affected workshop actors.
+
+### Actors
+
+- **Authorized User / Service Advisor**
+
+### Preconditions
+
+- An operational Ticket exists.
+- The actor has authority to modify the relevant administrative information.
+
+### Main Success Scenario
+
+1. The Authorized User opens the Ticket.
+2. The User adds or modifies administrative notes or relevant Ticket information.
+3. The system records the change.
+
+> 🗈 Ticket-level information remains distinguishable from technical evidence recorded within Tasks.
+
+### Postconditions
+
+- The previous and new information remain traceable where historical tracking is required.
+- Affected workshop actors can become aware of the updated context.
+
+---
+
+## 📬 UC-10 — Review Updated Ticket / Task Activity
+
+### Goal
+
+Allow Mechanics to become aware of relevant Ticket-level changes that may affect their active work.
+
+> 🗈 The purpose of this workflow is **information synchronization**, not real-time collaboration. The MVP does not require continuous live synchronization between Mechanics.
+
+### Actors
+
+- **Mechanic**
+
+### Preconditions
+
+- The Mechanic is working on or has access to a Task belonging to the affected Ticket.
+- Relevant Ticket activity has changed since the Mechanic last reviewed it.
+
+### Main Success Scenario
+
+1. The Mechanic opens or refreshes their Task workspace.
+2. The system determines whether relevant Ticket activity has changed.
+3. The system presents an indication that updated information is available.
+4. The Mechanic reviews the relevant activity.
+5. The system records that the update has been seen.
+
+### Alternative Flows
+
+**2a — No New Activity**
+
+The Task renders normally without an update indication.
