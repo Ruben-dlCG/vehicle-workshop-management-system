@@ -32,7 +32,7 @@ A **Mechanic** is a workshop technician responsible for performing technical wor
 ### Can
 - Execute Labor Lines whose difficulty does not exceed their technical tier.
 - Participate in Diagnosis, Investigation, Repair/Execution, and other technical processes where eligible.
-- Record Findings and technical evidence.
+- Record Unexpected Findings and technical evidence.
 - Continue work on a Task after an authorized takeover.
 - Request technical escalation when they cannot reliably continue or conclude a process.
 - Take over an active Task for labor logging.
@@ -45,17 +45,17 @@ A **Mechanic** is a workshop technician responsible for performing technical wor
 
 ## 📝 Assessor
 ### Definition
-An **Assessor** is a technical role responsible for evaluating an explicitly reported Finding and determining whether the reported condition is supported, relevant, and significant enough to require further action. Assessment is a **limited technical validation** process.
+An **Assessor** is a technical role responsible for evaluating an explicitly reported Unexpected Finding and determining whether the reported condition is supported, relevant, and significant enough to require further action. Assessment is a **limited technical validation** process.
 ### Responsibilities
-- Review the Finding and supporting evidence.
+- Review the Unexpected Finding and supporting evidence.
 - Evaluate the reporter's interpretation.
-- Confirm, reject, or determine that the Finding cannot yet be established.
+- Confirm, reject, or determine that the Unexpected Finding cannot yet be established.
 - Record the assessment and its reasoning.
-- Determine when the Finding requires the next technical process within the Assessor's authority.
+- Determine when the Unexpected Finding requires the next technical process within the Assessor's authority.
 ### Can
-- Review Findings and their evidence.
-- Confirm or reject a reported Finding.
-- Determine that a Finding requires Investigation.
+- Review Unexpected Findings and their evidence.
+- Confirm or reject a reported Unexpected Finding.
+- Determine that an Unexpected Finding requires Investigation.
 - Produce an Assessment Report.
 ### Cannot
 - Authorize additional Client-billable work.
@@ -64,9 +64,9 @@ An **Assessor** is a technical role responsible for evaluating an explicitly rep
 
 ## 🔎 Investigator
 ### Definition
-An **Investigator** performs focused technical work derived from an established Finding. Investigation is narrower and more targeted than formal Diagnosis: it seeks to understand the Finding's impact, causes, consequences, and relationship to authorized work.
+An **Investigator** performs focused technical work derived from an established Unexpected Finding. Investigation is narrower and more targeted than formal Diagnosis: it seeks to understand the finding's impact, causes, consequences, and relationship to authorized work.
 ### Responsibilities
-- Examine the Finding using focused technical work.
+- Examine the Unexpected Finding using focused technical work.
 - Produce evidence and observations relevant to its implications.
 - Determine whether further technical work, additional authorized work, or no further action is required.
 - Produce an Investigation Report.
@@ -74,7 +74,7 @@ An **Investigator** performs focused technical work derived from an established 
 - Perform Investigation within its authorized scope/allowance.
 - Record evidence, observations, and conclusions.
 - Recommend further Investigation, Diagnosis, Repair/Execution, or Scope Alteration where justified.
-- Conclude that the Finding is understood sufficiently for the next permitted action.
+- Conclude that the Unexpected Finding is understood sufficiently for the next permitted action.
 ### Cannot
 - Authorize additional Client-billable work.
 - Unilaterally change Ticket scope.
@@ -87,7 +87,7 @@ A **Co-signer** independently evaluates a Diagnosis and determines whether its c
 - Review the diagnostic conclusion and supporting evidence.
 - Confirm the Diagnosis when sufficiently supported.
 - Dispute the Diagnosis when the evidence does not adequately support it.
-- Include relevant Findings encountered during Diagnosis in the co-sign review where applicable.
+- Include relevant Unexpected Findings encountered during Diagnosis in the co-sign review where applicable.
 ### Can
 - Review diagnostic evidence and conclusions.
 - Perform limited verification.
@@ -149,7 +149,7 @@ The Authorized User is **not a universal approval gate**. If the technical resul
 - Review completed work and associated lines.
 - Reject individual Labor Lines.
 - Mark applicable work/material as non-billable when justified.
-- Record Findings encountered during QA.
+- Record Unexpected Findings encountered during QA.
 - Approve the Task when QA requirements are satisfied.
 ### Cannot
 - Authorize additional Client-billable scope.
@@ -178,7 +178,7 @@ The **Client** is the person or organization requesting workshop services for a 
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | Execute assigned labor | ✓ | — | ✓* | — | — | — | — | — |
 | Record technical evidence | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
-| Record Finding | ✓ | ✓* | ✓* | ✓* | ✓* | ✓ | — | — |
+| Record Unexpected Finding | ✓ | ✓* | ✓* | ✓* | ✓* | ✓ | — | — |
 | Conclude Assessment | — | ✓ | — | — | — | — | — | — |
 | Produce Investigation Report | — | — | ✓ | — | — | — | — | — |
 | Produce Diagnosis | ✓ | — | — | — | — | — | — | — |
