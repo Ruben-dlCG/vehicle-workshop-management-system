@@ -93,3 +93,15 @@ The scope and implementation details of future phases will be refined as the cor
 This is a self-driven software engineering project intended to apply software design and development practices to a realistic business domain.
 
 The work emphasizes understanding business requirements, modelling domain responsibilities, documenting architectural decisions and progressively validating design choices through implementation.
+
+## Copyright & Usage
+
+Copyright © 2026 Ruben-dlCG. All rights reserved.
+
+Unless otherwise stated, the original source code, documentation, diagrams and other materials in this repository are protected by copyright and are not distributed under an open-source license.
+
+No general permission is granted to reproduce, modify, redistribute, sublicense or create derivative works from these materials outside the permissions provided by applicable law and GitHub's Terms of Service.
+
+Third-party dependencies, libraries and external materials remain subject to their respective licenses and ownership terms.
+
+For permissions beyond those described above, please contact the copyright holder.
