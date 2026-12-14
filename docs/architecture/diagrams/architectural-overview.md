@@ -7,7 +7,7 @@ Note that, at this stage of development, two distinct phases have been planned. 
 ## 📊 Interactive Model
 The architectural structure is periodically maintained and subjected to be updated in Lucidchart, so as to ensure accurate representation of data models, processing boundaries and tool selection for each phase of the project.
 
-👉 [Launch Interactive Architectural Diagram on Lucidchart](https://lucid.app/lucidchart/6a210dec-8a84-4b0c-881a-b9db306e6c1c/edit?viewport_loc=-322%2C-442%2C3380%2C1419%2CKJ1d39JUXv3b&invitationId=inv_65ed33ba-0e84-44a3-8c7d-8cff54ffcd8e)
+👉 [Launch Interactive Architectural Diagram on Lucidchart](https://lucid.app/lucidchart/8fdbdeec-4ebc-44e0-9a62-66d6fb542780/edit?viewport_loc=5107%2C-540%2C3072%2C1230%2C0_0&invitationId=inv_336bfba7-8fd8-4b59-a7db-b324de2f1e71)
 
 ## 🔑 Key Strategic Patterns Applied
 - **Defined Project Phases:** Due to time limitations and current technical skill gaps, the lifecycle of this project has been split into two defined phases, each holding their own characteristics and supporting different functions. For additional details on this, please refer to the `README.md` file available [here](https://github.com/Ruben-dlCG/car-workshop-management-system/blob/main/README.md)
